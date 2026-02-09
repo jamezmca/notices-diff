@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>not this again</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 16px; color: #1a1a1a; font-size: 14px; line-height: 1.5; }
+  h1 { font-size: 16px; font-weight: 600; margin-bottom: 2px; }
+  .sub { font-size: 11px; color: #888; margin-bottom: 20px; }
+  textarea { width: 100%; height: 140px; border: 1px solid #ddd; border-radius: 4px; padding: 8px; font-family: inherit; font-size: 13px; resize: vertical; margin-bottom: 8px; }
+  textarea:focus { outline: none; border-color: #999; }
+  label { font-size: 12px; font-weight: 500; display: block; margin-bottom: 4px; color: #555; }
+  button { background: #1a1a1a; color: #fff; border: none; padding: 6px 16px; border-radius: 4px; font-size: 12px; cursor: pointer; margin-right: 6px; }
+  button:hover { background: #333; }
+  button:disabled { background: #ccc; cursor: default; }
+  button.secondary { background: #fff; color: #1a1a1a; border: 1px solid #ddd; }
+  button.secondary:hover { background: #f5f5f5; }
+  select { border: 1px solid #ddd; border-radius: 4px; padding: 4px 8px; font-size: 12px; font-family: inherit; }
+  .actions { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  #diff-output { border: 1px solid #ddd; border-radius: 4px; padding: 12px; font-family: 'SF Mono', 'Consolas', monospace; font-size: 12px; white-space: pre-wrap; word-wrap: break-word; display: none; margin-bottom: 12px; line-height: 1.6; }
+  #diff-output .add { background: #e6ffec; color: #1a7f37; }
+  #diff-output .del { background: #ffebe9; color: #cf222e; text-decoration: line-through; }
+  #final-output { border: 1px solid #ddd; border-radius: 4px; padding: 12px; font-size: 13px; white-space: pre-wrap; word-wrap: break-word; display: none; margin-bottom: 12px; line-height: 1.6; }
+  #final-output h2 { font-size: 13px; margin-bottom: 8px; }
+  #approve-btn { display: none; }
+  .history-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 12px; color: #555; }
+  .history-bar span { white-space: nowrap; }
+  #seed-section { border: 1px solid #e8d44d; background: #fffde7; border-radius: 4px; padding: 12px; margin-bottom: 16px; display: none; }
+  #seed-section label { color: #665c00; }
+  hr { border: none; border-top: 1px solid #eee; margin: 24px 0 12px; }
+  .explainer { font-size: 11px; color: #aaa; line-height: 1.6; }
+  .badge { display: inline-block; background: #eee; color: #666; font-size: 10px; padding: 1px 6px; border-radius: 8px; margin-left: 4px; }
+</style>
+</head>
+<body>
+
+<h1>not this again</h1>
+<p class="sub">a daily notices differential</p>
+
+<div class="history-bar">
+  <span>compare against:</span>
+  <select id="history-select"></select>
+  <span id="history-count"></span>
+  <button class="secondary" onclick="clearHistory()" style="margin-left:auto;font-size:11px;padding:3px 10px;">clear history</button>
+</div>
+
+<div id="seed-section">
+  <label>no history found &mdash; paste yesterday's notices to seed</label>
+  <textarea id="seed-input" placeholder="paste yesterday's notices here..."></textarea>
+  <button onclick="seedHistory()">save as yesterday</button>
+</div>
+
+<label>today's notices</label>
+<textarea id="today-input" placeholder="paste today's notices here..."></textarea>
+
+<div class="actions">
+  <button onclick="runDiff()">diff</button>
+  <button id="approve-btn" onclick="approve()">approve &amp; show new only</button>
+</div>
+
+<div id="diff-output"></div>
+<div id="final-output"></div>
+
+<hr>
+<p class="explainer">
+  paste today's notices and hit diff to see what changed. green lines are new, struck-through red lines appeared before.
+  hit approve to save today into history (keeps 7 days) and see only the new content you need to read out.
+  if you're starting fresh, you'll be prompted to paste yesterday's notices first so there's something to compare against.
+</p>
+
+<script>
+const STORAGE_KEY = 'nta_history';
+
+function getHistory() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+  catch { return []; }
+}
+
+function saveHistory(h) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(h));
+}
+
+function init() {
+  const h = getHistory();
+  const sel = document.getElementById('history-select');
+  const seed = document.getElementById('seed-section');
+  const count = document.getElementById('history-count');
+
+  sel.innerHTML = '';
+  if (h.length === 0) {
+    seed.style.display = 'block';
+    sel.style.display = 'none';
+    count.textContent = '';
+    return;
+  }
+
+  seed.style.display = 'none';
+  sel.style.display = '';
+
+  const options = [
+    { label: 'yesterday', days: 1 },
+    { label: 'last 3 days', days: 3 },
+    { label: 'last week', days: 7 },
+  ];
+
+  options.forEach(o => {
+    const el = document.createElement('option');
+    el.value = o.days;
+    el.textContent = o.label;
+    sel.appendChild(el);
+  });
+
+  count.innerHTML = `<span class="badge">${h.length} day${h.length !== 1 ? 's' : ''} stored</span>`;
+}
+
+function seedHistory() {
+  const text = document.getElementById('seed-input').value.trim();
+  if (!text) return;
+  const h = [{ date: new Date(Date.now() - 86400000).toISOString().slice(0, 10), text }];
+  saveHistory(h);
+  init();
+}
+
+function clearHistory() {
+  if (!confirm('clear all history?')) return;
+  localStorage.removeItem(STORAGE_KEY);
+  document.getElementById('diff-output').style.display = 'none';
+  document.getElementById('final-output').style.display = 'none';
+  document.getElementById('approve-btn').style.display = 'none';
+  init();
+}
+
+function normaliseLines(text) {
+  let lines = text.split('\n');
+  // collapse runs of 3+ empty lines to 2
+  const out = [];
+  let blanks = 0;
+  for (const l of lines) {
+    if (l.trim() === '') {
+      blanks++;
+      if (blanks <= 2) out.push(l);
+    } else {
+      blanks = 0;
+      out.push(l);
+    }
+  }
+  return out;
+}
+
+function buildCorpus(days) {
+  const h = getHistory();
+  const slice = h.slice(-days);
+  const set = new Set();
+  slice.forEach(entry => {
+    normaliseLines(entry.text).forEach(l => {
+      const t = l.trim();
+      if (t) set.add(t);
+    });
+  });
+  return set;
+}
+
+function runDiff() {
+  const todayText = document.getElementById('today-input').value;
+  if (!todayText.trim()) return;
+
+  const h = getHistory();
+  const days = h.length > 0 ? parseInt(document.getElementById('history-select').value) || 1 : 0;
+  const corpus = days > 0 ? buildCorpus(days) : new Set();
+
+  const lines = normaliseLines(todayText);
+  const out = document.getElementById('diff-output');
+  out.innerHTML = '';
+
+  lines.forEach(line => {
+    const t = line.trim();
+    const div = document.createElement('div');
+    if (t === '') {
+      div.textContent = '\n';
+    } else if (corpus.has(t)) {
+      div.className = 'del';
+      div.textContent = '- ' + line;
+    } else {
+      div.className = 'add';
+      div.textContent = '+ ' + line;
+    }
+    out.appendChild(div);
+  });
+
+  out.style.display = 'block';
+  document.getElementById('approve-btn').style.display = 'inline-block';
+  document.getElementById('final-output').style.display = 'none';
+}
+
+function approve() {
+  const todayText = document.getElementById('today-input').value;
+  if (!todayText.trim()) return;
+
+  // build new-only output
+  const h = getHistory();
+  const days = h.length > 0 ? parseInt(document.getElementById('history-select').value) || 1 : 0;
+  const corpus = days > 0 ? buildCorpus(days) : new Set();
+  const lines = normaliseLines(todayText);
+
+  const newLines = [];
+  let blanks = 0;
+  lines.forEach(line => {
+    const t = line.trim();
+    if (t === '') {
+      blanks++;
+      if (blanks <= 2) newLines.push('');
+    } else if (!corpus.has(t)) {
+      blanks = 0;
+      newLines.push(line);
+    }
+  });
+
+  // trim leading/trailing blanks
+  while (newLines.length && newLines[0].trim() === '') newLines.shift();
+  while (newLines.length && newLines[newLines.length - 1].trim() === '') newLines.pop();
+
+  // push today, trim to 7
+  const today = new Date().toISOString().slice(0, 10);
+  h.push({ date: today, text: todayText.trim() });
+  while (h.length > 7) h.shift();
+  saveHistory(h);
+
+  // show result
+  const fo = document.getElementById('final-output');
+  fo.innerHTML = '<h2>new today</h2>' + escapeHtml(newLines.join('\n'));
+  fo.style.display = 'block';
+  document.getElementById('diff-output').style.display = 'none';
+  document.getElementById('approve-btn').style.display = 'none';
+
+  init();
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+init();
+</script>
+</body>
+</html>
